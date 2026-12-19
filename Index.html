@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1118">
+<title>TAHDCO Live Scanner</title>
+<style>
+  :root{--bg:#0b1118;--card:#151f2a;--line:#253343;--txt:#eef3f8;--mut:#8ea0b4;--ok:#22c55e;--acc:#3d8bfd;--amb:#f5a524;--bad:#ef4444}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  .screen{position:fixed;inset:0;display:none;flex-direction:column;overflow:auto;padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 16px)}
+  .screen.on{display:flex}
+  h1{font-size:22px;margin:8px 0 4px}
+  p.mut,.mut{color:var(--mut);font-size:14px}
+  button{appearance:none;border:0;border-radius:12px;padding:15px 16px;font-size:16px;font-weight:700;background:var(--acc);color:#fff;cursor:pointer;width:100%}
+  button.ok{background:var(--ok);color:#04170b}
+  button.sec{background:var(--line);color:var(--txt)}
+  button.bad{background:transparent;border:1px solid #5b2626;color:#ff9b9b}
+  button:disabled{opacity:.4}
+  input{width:100%;padding:14px;border-radius:12px;border:1px solid var(--line);background:#0c131b;color:var(--txt);font-size:17px}
+  .fields{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0 18px}
+  .fld{padding:14px 12px;border-radius:12px;border:2px solid var(--line);background:var(--card);font-weight:600;font-size:15px;text-align:left}
+  .fld.sel{border-color:var(--ok);background:#0f2a1b;color:#aef5c8}
+  .stack{display:flex;flex-direction:column;gap:10px;margin-top:auto}
+  .err{color:#ff9b9b;font-size:14px;min-height:20px;margin-top:8px}
+
+  /* scanner */
+  #scan{padding:0;background:#000}
+  #video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  #guide{position:absolute;left:5%;right:5%;top:22%;height:42%;border:3px solid rgba(255,255,255,.55);border-radius:16px;box-shadow:0 0 0 2000px rgba(0,0,0,.28);transition:border-color .2s}
+  #guide.hit{border-color:var(--ok)}
+  #guide.same{border-color:var(--amb)}
+  #top{position:absolute;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;display:flex;align-items:center;gap:10px;background:linear-gradient(#000c,#0000)}
+  #top .t{flex:1;font-size:14px;line-height:1.3}
+  #top .t b{font-size:16px}
+  #count{font-size:28px;font-weight:800;color:var(--ok);min-width:44px;text-align:right}
+  #endBtn{width:auto;padding:10px 14px;font-size:14px;background:var(--bad)}
+  #bottom{position:absolute;left:0;right:0;bottom:0;padding:12px 12px calc(env(safe-area-inset-bottom) + 12px);background:linear-gradient(#0000,#000e 30%)}
+  #pipe{display:flex;gap:4px;margin-bottom:10px}
+  #pipe div{flex:1;text-align:center;font-size:11px;padding:7px 2px;border-radius:8px;background:#ffffff14;color:#cfd8e3;transition:background .15s}
+  #pipe div.on{background:var(--acc);color:#fff}
+  #pipe div.done{background:var(--ok);color:#04170b;font-weight:700}
+  #last{display:flex;align-items:center;gap:12px;background:#0f1a24ee;border:1px solid var(--line);border-radius:14px;padding:12px;min-height:72px}
+  #tick{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;font-size:26px;font-weight:900;background:#ffffff14;color:#fff;flex:none}
+  #tick.ok{background:var(--ok);color:#04170b;animation:pop .35s}
+  #tick.amb{background:var(--amb);color:#231500}
+  #tick.bad{background:var(--bad)}
+  @keyframes pop{0%{transform:scale(.5)}70%{transform:scale(1.15)}100%{transform:scale(1)}}
+  #lastTxt{flex:1;min-width:0}
+  #lastVal{font-size:22px;font-weight:800;letter-spacing:.02em;word-break:break-word}
+  #lastId{font-size:13px;color:var(--mut);font-family:ui-monospace,monospace}
+  #readTxt{font-size:11px;color:#9fb0c2;font-family:ui-monospace,monospace;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:14px}
+  #loading{position:absolute;inset:0;display:grid;place-items:center;background:#000c;font-size:15px;text-align:center;padding:20px}
+
+  /* end */
+  table{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}
+  td,th{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  th{color:var(--mut);font-size:12px;font-weight:600}
+  td.m{font-family:ui-monospace,monospace;font-size:12px}
+  .tag{font-size:11px;padding:2px 6px;border-radius:6px;background:#3a1a1a;color:#ffb0b0}
+</style>
+</head>
+<body>
+
+<!-- 0. Unlock -->
+<section class="screen" id="lock">
+  <h1>TAHDCO Live Scanner</h1>
+  <p class="mut">Enter the passcode to unlock the worker database (54,963 records, all 15 zones). Asked only once on this phone.</p>
+  <input id="pw" type="password" placeholder="Passcode" autocomplete="off">
+  <div class="err" id="pwErr"></div>
+  <div class="stack"><button id="unlockBtn">Unlock</button></div>
+</section>
+
+<!-- 1. Setup: what to fetch -->
+<section class="screen" id="setup">
+  <h1>What data to fetch?</h1>
+  <p class="mut">Choose one. For every card the camera reads, this value is fetched from the database.</p>
+  <div class="fields" id="fields"></div>
+  <div class="stack">
+    <p class="mut" id="resumeInfo"></p>
+    <button class="ok" id="startBtn">▶ Start session</button>
+  </div>
+</section>
+
+<!-- 2. Live scanner -->
+<section class="screen" id="scan">
+  <video id="video" playsinline muted autoplay></video>
+  <div id="guide"></div>
+  <div id="top">
+    <div class="t"><b>Session running</b><br><span id="topField"></span> · keep cards inside the box</div>
+    <div id="count">0</div>
+    <button id="endBtn">End</button>
+  </div>
+  <div id="bottom">
+    <div id="pipe">
+      <div data-s="scan">Scanning</div>
+      <div data-s="id">ID found</div>
+      <div data-s="fetch">Fetching</div>
+      <div data-s="done" id="pipeDone">✓ Done</div>
+    </div>
+    <div id="last">
+      <div id="tick">…</div>
+      <div id="lastTxt">
+        <div id="lastVal">Place a TAHDCO card</div>
+        <div id="lastId">Waiting for first card</div>
+      </div>
+    </div>
+    <div id="readTxt"></div>
+  </div>
+  <div id="loading">Starting camera and text reader…</div>
+</section>
+
+<!-- 3. Session end -->
+<section class="screen" id="end">
+  <h1>Session ended</h1>
+  <p class="mut" id="endInfo"></p>
+  <div style="overflow:auto;flex:1"><table id="endTable"></table></div>
+  <div class="stack" style="margin-top:12px">
+    <button class="ok" id="saveBtn">💾 Save Excel — choose folder</button>
+    <button class="sec" id="resumeBtn">↩ Continue this session</button>
+    <button class="sec" id="newBtn">New session</button>
+  </div>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script>
+{
+  const $ = id => document.getElementById(id);
+  const show = id => document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id));
+  const LS = {
+    get(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } },
+    set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+  };
+  const IDB = {
+    open(){ return new Promise((res, rej) => { const r = indexedDB.open('tahdco-live', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+    async get(k){ try{ const db = await this.open(); return await new Promise(res => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); }catch(e){ return null; } },
+    async set(k, v){ try{ const db = await this.open(); await new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); }); }catch(e){} }
+  };
+  const norm = s => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  // ---------- database ----------
+  let H = [], R = [], iId = 0, full = new Map(), tail = new Map();
+  function buildIndex(db){
+    H = db.h; R = db.r; iId = H.indexOf('TAHDCO ID');
+    full = new Map(); tail = new Map();
+    R.forEach((r, i) => {
+      const n = norm(r[iId]); full.set(n, i);
+      const t = n.slice(-6); if (!tail.has(t)) tail.set(t, []); tail.get(t).push(i);
+    });
+  }
+  async function decrypt(pw){
+    const res = await fetch('tahdco-db.txt', { cache: 'no-store' });
+    if (!res.ok) throw new Error('nofile');
+    const b = Uint8Array.from(atob((await res.text()).trim()), c => c.charCodeAt(0));
+    const salt = b.slice(0, 16), iv = b.slice(16, 28), ct = b.slice(28);
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 250000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    const gz = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+    const txt = await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+    return JSON.parse(txt);
+  }
+  $('unlockBtn').onclick = async () => {
+    $('pwErr').textContent = 'Unlocking…'; $('unlockBtn').disabled = true;
+    try {
+      const db = await decrypt($('pw').value.trim());
+      await IDB.set('db', db); buildIndex(db); goSetup();
+    } catch (e) { $('pwErr').textContent = e.message === 'nofile' || e.name === 'TypeError' ? 'Database file tahdco-db.txt not found next to index.html.' : 'Wrong passcode. Try again.'; }
+    $('unlockBtn').disabled = false;
+  };
+  $('pw').onkeydown = e => { if (e.key === 'Enter') $('unlockBtn').click(); };
+
+  // ---------- setup ----------
+  let field = LS.get('tl_field', 'Phone');
+  const label = f => f === 'Phone' ? 'Phone Number' : f;
+  function goSetup(){
+    const box = $('fields'); box.innerHTML = '';
+    H.filter(h => h !== 'TAHDCO ID').forEach(h => {
+      const b = document.createElement('button'); b.className = 'fld' + (h === field ? ' sel' : ''); b.textContent = label(h);
+      b.onclick = () => { field = h; LS.set('tl_field', h); box.querySelectorAll('.fld').forEach(x => x.classList.toggle('sel', x === b)); };
+      box.appendChild(b);
+    });
+    const s = LS.get('tl_session', null);
+    $('resumeInfo').textContent = s && s.recs.length ? `Last session has ${s.recs.length} unsaved cards — starting a new one clears it.` : '';
+    show('setup');
+  }
+
+  // ---------- session ----------
+  let session = null;   // {field, started, recs:[{id, value, found, at}]}
+  const saveSession = () => LS.set('tl_session', session);
+  $('startBtn').onclick = () => {
+    session = { field, started: new Date().toLocaleString('en-IN'), recs: [] }; saveSession();
+    startScan();
+  };
+
+  // ---------- camera + OCR loop ----------
+  let stream = null, worker = null, running = false, wake = null;
+  const video = $('video'), cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+
+  async function startScan(){
+    show('scan'); $('loading').style.display = 'grid';
+    $('topField').textContent = 'Fetching ' + label(session.field);
+    $('pipeDone').textContent = '✓ ' + label(session.field);
+    $('count').textContent = session.recs.length;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+      video.srcObject = stream; await video.play();
+    } catch (e) { $('loading').textContent = 'Camera blocked. Allow camera access for this site and reopen.'; return; }
+    try {
+      if (!worker) {
+        worker = await Tesseract.createWorker('eng');
+        await worker.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/', tessedit_pageseg_mode: '11' });
+      }
+    } catch (e) { $('loading').textContent = 'Could not load the text reader. Check internet for the first run.'; return; }
+    try { wake = await navigator.wakeLock?.request('screen'); } catch (e) {}
+    $('loading').style.display = 'none';
+    running = true; loop();
+  }
+
+  function grab(){
+    const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return null;
+    // map the on-screen guide box to video pixels (video is object-fit:cover)
+    const g = $('guide').getBoundingClientRect(), W = innerWidth, Hh = innerHeight;
+    const sc = Math.max(W / vw, Hh / vh), ox = (vw * sc - W) / 2, oy = (vh * sc - Hh) / 2;
+    let sx = (g.left + ox) / sc, sy = (g.top + oy) / sc, sw = g.width / sc, sh = g.height / sc;
+    const k = Math.min(2, 1400 / sw);
+    cv.width = sw * k; cv.height = sh * k;
+    cx.drawImage(video, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+    const d = cx.getImageData(0, 0, cv.width, cv.height), p = d.data;
+    for (let i = 0; i < p.length; i += 4) {
+      let v = 0.299*p[i] + 0.587*p[i+1] + 0.114*p[i+2];
+      v = Math.max(0, Math.min(255, (v - 128) * 1.7 + 128));
+      p[i] = p[i+1] = p[i+2] = v;
+    }
+    cx.putImageData(d, 0, 0);
+    return cv;
+  }
+
+  async function loop(){
+    while (running) {
+      setPipe('scan');
+      const c = grab();
+      if (!c) { await sleep(200); continue; }
+      let text = '';
+      try { text = (await worker.recognize(c)).data.text || ''; } catch (e) { await sleep(300); continue; }
+      if (!running) break;
+      $('readTxt').textContent = text.replace(/\s+/g, ' ').trim().slice(0, 80);
+      handle(identify(text));
+      await sleep(60);
+    }
+  }
+
+  // ---------- identify ID number ----------
+  const lev = (a, b) => { const m = a.length, n = b.length, d = Array.from({ length: m + 1 }, (_, i) => [i]); for (let j = 1; j <= n; j++) d[0][j] = j;
+    for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1)); return d[m][n]; };
+  const fixDigits = s => s.replace(/[OQD]/g,'0').replace(/[IL]/g,'1').replace(/Z/g,'2').replace(/S/g,'5').replace(/B/g,'8').replace(/G/g,'6').replace(/T/g,'7');
+
+  // returns {idx, exact, read} | {miss, read} | null
+  function identify(text){
+    let best = null;
+    for (const line of text.toUpperCase().split('\n')) {
+      const n = norm(line); if (n.length < 6) continue;
+      // every place a 6-digit number ends
+      for (let e = 6; e <= n.length; e++) {
+        const t = fixDigits(n.slice(e - 6, e)); if (!/^\d{6}$/.test(t)) continue;
+        if (e < n.length && /\d/.test(n[e])) continue; // longer number, not an ID tail
+        const head = n.slice(0, e - 6), readId = head + t;
+        // exact full ID (any start position)
+        for (let s = 0; s < head.length; s++) { const k = n.slice(s, e - 6) + t; if (full.has(k)) return { idx: full.get(k), exact: true, read: k }; }
+        const cands = tail.get(t);
+        if (!cands) { if (head.length >= 6 && /[A-Z]{2}/.test(head)) best = best || { miss: true, read: readId }; continue; }
+        // fuzzy: compare the letters read before the number with each candidate ID
+        // (letters only, so slashes misread as 1 / I do not matter)
+        const hl = head.replace(/[^A-Z]|[IL]/g, '');
+        const ok = cands.filter(i => { const il = norm(R[i][iId]).slice(0, -6).replace(/[^A-Z]|[IL]/g, ''); const r = hl.slice(-il.length); return il.length && r.length >= il.length - 2 && lev(r, il) <= 2; });
+        if (ok.length === 1) best = { idx: ok[0], exact: false, read: readId };
+      }
+    }
+    return best;
+  }
+
+  // ---------- process a read ----------
+  let lastKey = null, streak = 0, current = null; // current = id of card now in view (already handled)
+  function handle(res){
+    if (!res) { streak = 0; lastKey = null; if (current) { current = null; $('guide').className = ''; } return; }
+    const key = res.miss ? 'miss:' + res.read : 'i' + res.idx;
+    streak = key === lastKey ? streak + 1 : 1; lastKey = key;
+    const need = res.miss ? 3 : (res.exact ? 1 : 2);   // confirm uncertain reads on more frames
+    setPipe('id');
+    if (streak < need) return;
+    if (key === current) { $('guide').className = 'same'; return; }  // same card still in front of camera
+    current = key;
+    if (res.miss) {
+      if (session.recs.some(r => !r.found && r.id === res.read)) return;
+      session.recs.push({ id: res.read, value: '', found: false, at: new Date().toLocaleTimeString('en-IN') }); saveSession();
+      result('bad', '✕', 'Not in database', res.read); return;
+    }
+    const row = R[res.idx], id = row[iId];
+    if (session.recs.some(r => r.found && r.id === id)) { result('amb', '↺', 'Already captured', id + ' · ' + label(session.field) + ': ' + row[H.indexOf(session.field)]); return; }
+    setPipe('fetch');
+    const value = row[H.indexOf(session.field)];
+    session.recs.push({ id, name: row[H.indexOf('Name')], zone: row[H.indexOf('Zone')], value, found: true, at: new Date().toLocaleTimeString('en-IN') });
+    saveSession();
+    setTimeout(() => { setPipe('done'); result('ok', '✓', value || '(blank)', id + ' · ' + label(session.field) + ' identified'); }, 180);
+  }
+
+  function setPipe(s){
+    const order = ['scan', 'id', 'fetch', 'done'], k = order.indexOf(s);
+    document.querySelectorAll('#pipe div').forEach((d, i) => { d.className = s === 'done' ? 'done' : (i === k ? 'on' : ''); });
+  }
+  let actx = null;
+  function beep(f){ try { actx = actx || new AudioContext(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = f; o.connect(g); g.connect(actx.destination); g.gain.setValueAtTime(.2, actx.currentTime); g.gain.exponentialRampToValueAtTime(.001, actx.currentTime + .18); o.start(); o.stop(actx.currentTime + .2); } catch (e) {} }
+  function result(kind, sym, val, sub){
+    $('tick').className = kind; $('tick').textContent = sym;
+    $('lastVal').textContent = val; $('lastId').textContent = sub;
+    $('guide').className = kind === 'ok' ? 'hit' : 'same';
+    $('count').textContent = session.recs.filter(r => r.found).length;
+    if (kind === 'ok') { beep(1200); navigator.vibrate?.(80); } else if (kind === 'bad') { beep(300); navigator.vibrate?.([60, 60, 60]); }
+  }
+
+  // ---------- end ----------
+  async function stopScan(){
+    running = false;
+    stream?.getTracks().forEach(t => t.stop()); stream = null;
+    try { await wake?.release(); } catch (e) {}
+  }
+  $('endBtn').onclick = async () => { await stopScan(); showEnd(); };
+  function showEnd(){
+    const f = session.recs.filter(r => r.found).length, nf = session.recs.length - f;
+    $('endInfo').textContent = `${f} cards fetched${nf ? `, ${nf} not in database` : ''} · ${label(session.field)} · started ${session.started}`;
+    $('endTable').innerHTML = `<tr><th>#</th><th>TAHDCO ID / Name</th><th>${esc(label(session.field))}</th></tr>` +
+      session.recs.map((r, i) => `<tr><td>${i + 1}</td><td class="m">${esc(r.id)}<br><span class="mut">${esc(r.name || '')}</span></td><td>${r.found ? esc(r.value) : '<span class="tag">not in DB</span>'}</td></tr>`).join('');
+    show('end');
+  }
+  $('resumeBtn').onclick = () => startScan();
+  $('newBtn').onclick = () => { if (!session.recs.length || confirm('Start a new session? Save this one first if needed.')) { session = null; LS.set('tl_session', null); goSetup(); } };
+
+  $('saveBtn').onclick = async () => {
+    const fl = label(session.field);
+    const aoa = [['S.No', 'TAHDCO ID', 'Name', 'Zone', fl, 'Status', 'Scanned At']];
+    session.recs.forEach((r, i) => aoa.push([i + 1, r.id, r.name || '', r.zone || '', r.value || '', r.found ? 'Found' : 'Not in database', r.at]));
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = aoa[0].map((_, j) => ({ wch: Math.min(40, Math.max(8, ...aoa.map(r => String(r[j]).length)) + 2) }));
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Session');
+    const d = new Date(), pad = n => String(n).padStart(2, '0');
+    const fname = `TAHDCO_${fl.replace(/\W+/g, '_')}_${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.xlsx`;
+    const blob = new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    if (window.showDirectoryPicker) {
+      try {
+        const dir = await showDirectoryPicker({ mode: 'readwrite', id: 'tahdco' });
+        const fh = await dir.getFileHandle(fname, { create: true }); const w = await fh.createWritable(); await w.write(blob); await w.close();
+        alert(`Saved ${fname} in “${dir.name}”.`); return;
+      } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const file = new File([blob], fname, { type: blob.type });
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: fname }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click(); a.remove();
+  };
+
+  document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && running) { try { wake = await navigator.wakeLock?.request('screen'); } catch (e) {} } });
+
+  // ---------- boot ----------
+  IDB.get('db').then(db => {
+    if (!db) { show('lock'); return; }
+    buildIndex(db);
+    const s = LS.get('tl_session', null);
+    if (s && s.recs && s.recs.length) { session = s; field = s.field; showEnd(); } else goSetup();
+  });
+}
+</script>
+</body>
+</html>
