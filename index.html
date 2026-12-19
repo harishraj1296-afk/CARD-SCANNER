@@ -23,6 +23,10 @@
   .fld{padding:14px 12px;border-radius:12px;border:2px solid var(--line);background:var(--card);font-weight:600;font-size:15px;text-align:left}
   .fld.sel{border-color:var(--ok);background:#0f2a1b;color:#aef5c8}
   .stack{display:flex;flex-direction:column;gap:10px;margin-top:auto}
+  .ver{margin-top:14px;font-size:13px;color:var(--mut)}
+  .ver summary{cursor:pointer}
+  .ver ul{margin:8px 0 0;padding-left:18px;line-height:1.5}
+  .ver b{color:var(--txt)}
   .err{color:#ff9b9b;font-size:14px;min-height:20px;margin-top:8px}
 
   /* scanner */
@@ -72,6 +76,7 @@
     <button id="eyeBtn" class="sec" style="width:auto;padding:0 16px" aria-label="Show passcode">👁</button>
   </div>
   <div class="err" id="pwErr"></div>
+  <details class="ver"></details>
   <div class="stack"><button id="unlockBtn">Unlock</button></div>
 </section>
 
@@ -80,6 +85,7 @@
   <h1>What data to fetch?</h1>
   <p class="mut">Choose one. For every card the camera reads, this value is fetched from the database.</p>
   <div class="fields" id="fields"></div>
+  <details class="ver"></details>
   <div class="stack">
     <p class="mut" id="resumeInfo"></p>
     <button class="ok" id="startBtn">▶ Start session</button>
@@ -116,7 +122,7 @@
 
 <!-- 3. Session end -->
 <section class="screen" id="end">
-  <h1>Session ended</h1>
+  <h1>Session ended <span class="mut" id="endVer" style="font-size:13px;font-weight:400"></span></h1>
   <p class="mut" id="endInfo"></p>
   <div style="overflow:auto;flex:1"><table id="endTable"></table></div>
   <div class="stack" style="margin-top:12px">
@@ -132,6 +138,20 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 {
+  // ---------- version + changelog ----------
+  const APP_VERSION = '1.3';
+  const CHANGES = [
+    ['1.3', ['Show-passcode 👁 button on the unlock screen', 'Clearer unlock errors (shows how many characters were typed; correct passcode has 13)', 'Version number and "What\'s new" shown in the app']],
+    ['1.2', ['Faster scanning: two text readers in parallel', 'Smaller camera frames so each read is quicker', 'APK: fast reading model bundled in the app', 'Read time shown at the bottom of the scan screen']],
+    ['1.1', ['Android app (APK) built by GitHub, under Releases', 'APK: Android folder picker for saving Excel, remembers the folder', 'APK: screen stays on while scanning']],
+    ['1.0', ['Live scanner, no tapping: Scanning → ID found → Fetching → ✓', 'Choose which data to fetch before the session', 'Green tick / beep / vibration per card; duplicates and unknown IDs flagged', 'Encrypted database of 54,963 workers (all 15 zones)', 'Excel export at session end; session survives app closing']]
+  ];
+  document.querySelectorAll('.ver').forEach(d => {
+    d.innerHTML = `<summary>Version <b>v${APP_VERSION}</b> · What's new</summary>` +
+      CHANGES.map(([v, l]) => `<div style="margin-top:8px"><b>v${v}</b><ul>${l.map(x => `<li>${x}</li>`).join('')}</ul></div>`).join('');
+  });
+  document.getElementById('endVer').textContent = 'v' + APP_VERSION;
+
   const $ = id => document.getElementById(id);
   const show = id => document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id));
   const LS = {

@@ -31,6 +31,9 @@ jobs:
           curl -fsSL -o android/app/src/main/assets/eng.traineddata https://github.com/tesseract-ocr/tessdata_fast/raw/main/eng.traineddata
           ls -la android/app/src/main/assets/
 
+      - name: Read version
+        run: echo "APP_VERSION=$(cat VERSION | tr -d '[:space:]')" >> $GITHUB_ENV
+
       - name: Build
         working-directory: android
         env:
@@ -38,13 +41,13 @@ jobs:
         run: gradle assembleDebug --no-daemon
 
       - name: Rename APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk TAHDCO-Scanner-v${{ github.run_number }}.apk
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk TAHDCO-Scanner-v${{ env.APP_VERSION }}.apk
 
       - name: Publish to Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: apk-v${{ github.run_number }}
-          name: TAHDCO Scanner v${{ github.run_number }}
-          body: Download the .apk below on your phone and install it.
-          files: TAHDCO-Scanner-v${{ github.run_number }}.apk
+          tag_name: v${{ env.APP_VERSION }}-build${{ github.run_number }}
+          name: TAHDCO Scanner v${{ env.APP_VERSION }} (build ${{ github.run_number }})
+          body_path: CHANGELOG.md
+          files: TAHDCO-Scanner-v${{ env.APP_VERSION }}.apk
           make_latest: true
