@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- ID card -->
+    <path android:fillColor="#EEF3F8" android:pathData="M30,38h48a4,4 0,0 1,4 4v26a4,4 0,0 1,-4 4h-48a4,4 0,0 1,-4 -4v-26a4,4 0,0 1,4 -4z"/>
+    <path android:fillColor="#3D8BFD" android:pathData="M33,45h14v16h-14z"/>
+    <path android:fillColor="#8EA0B4" android:pathData="M51,46h24v3h-24zM51,53h18v3h-18zM51,60h21v3h-21z"/>
+    <!-- green tick badge -->
+    <path android:fillColor="#22C55E" android:pathData="M74,64m-11,0a11,11 0,1 1,22 0a11,11 0,1 1,-22 0"/>
+    <path android:fillColor="#04170B" android:pathData="M69,64.5l3.5,3.5l7,-7.5l-2,-2l-5,5.3l-1.5,-1.5z"/>
+</vector>

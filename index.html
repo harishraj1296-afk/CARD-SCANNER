@@ -117,7 +117,9 @@
   <p class="mut" id="endInfo"></p>
   <div style="overflow:auto;flex:1"><table id="endTable"></table></div>
   <div class="stack" style="margin-top:12px">
+    <p class="mut" id="saveMsg"></p>
     <button class="ok" id="saveBtn">💾 Save Excel — choose folder</button>
+    <button class="sec" id="folderBtn" style="display:none">📁 Change save folder</button>
     <button class="sec" id="resumeBtn">↩ Continue this session</button>
     <button class="sec" id="newBtn">New session</button>
   </div>
@@ -347,6 +349,11 @@
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Session');
     const d = new Date(), pad = n => String(n).padStart(2, '0');
     const fname = `TAHDCO_${fl.replace(/\W+/g, '_')}_${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.xlsx`;
+    if (window.AndroidBridge) {   // inside the APK: save natively into the chosen folder
+      $('saveMsg').textContent = 'Saving…';
+      AndroidBridge.saveFile(fname, XLSX.write(wb, { bookType: 'xlsx', type: 'base64' }));
+      return;
+    }
     const blob = new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     if (window.showDirectoryPicker) {
       try {
@@ -360,6 +367,23 @@
       try { await navigator.share({ files: [file], title: fname }); return; } catch (e) { if (e.name === 'AbortError') return; }
     }
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click(); a.remove();
+  };
+
+  // ---------- APK folder handling ----------
+  function folderLabel(){
+    const f = window.AndroidBridge ? AndroidBridge.folder() : '';
+    $('saveBtn').textContent = f ? `💾 Save Excel to “${f}”` : '💾 Save Excel — choose folder';
+  }
+  if (window.AndroidBridge) {
+    $('folderBtn').style.display = '';
+    $('folderBtn').onclick = () => AndroidBridge.chooseFolder();
+    folderLabel();
+  }
+  window.onNativeFolder = () => folderLabel();
+  window.onNativeSaved = (ok, a, b) => {
+    $('saveMsg').textContent = ok ? `✓ Saved ${a} in “${b}”` : a;
+    $('saveMsg').style.color = ok ? 'var(--ok)' : '#ff9b9b';
+    folderLabel();
   };
 
   document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && running) { try { wake = await navigator.wakeLock?.request('screen'); } catch (e) {} } });
