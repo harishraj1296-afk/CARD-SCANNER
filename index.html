@@ -67,7 +67,10 @@
 <section class="screen" id="lock">
   <h1>TAHDCO Live Scanner</h1>
   <p class="mut">Enter the passcode to unlock the worker database (54,963 records, all 15 zones). Asked only once on this phone.</p>
-  <input id="pw" type="password" placeholder="Passcode" autocomplete="off">
+  <div style="display:flex;gap:8px">
+    <input id="pw" type="password" placeholder="Passcode" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" style="flex:1">
+    <button id="eyeBtn" class="sec" style="width:auto;padding:0 16px" aria-label="Show passcode">👁</button>
+  </div>
   <div class="err" id="pwErr"></div>
   <div class="stack"><button id="unlockBtn">Unlock</button></div>
 </section>
@@ -117,7 +120,9 @@
   <p class="mut" id="endInfo"></p>
   <div style="overflow:auto;flex:1"><table id="endTable"></table></div>
   <div class="stack" style="margin-top:12px">
+    <p class="mut" id="saveMsg"></p>
     <button class="ok" id="saveBtn">💾 Save Excel — choose folder</button>
+    <button class="sec" id="folderBtn" style="display:none">📁 Change save folder</button>
     <button class="sec" id="resumeBtn">↩ Continue this session</button>
     <button class="sec" id="newBtn">New session</button>
   </div>
@@ -168,9 +173,15 @@
     try {
       const db = await decrypt($('pw').value.trim());
       await IDB.set('db', db); buildIndex(db); goSetup();
-    } catch (e) { $('pwErr').textContent = e.message === 'nofile' || e.name === 'TypeError' ? 'Database file tahdco-db.txt not found next to index.html.' : 'Wrong passcode. Try again.'; }
+    } catch (e) {
+      $('pwErr').textContent =
+        e.message === 'nofile' ? 'Database file tahdco-db.txt not found next to index.html.' :
+        e.name === 'OperationError' ? `Wrong passcode (you typed ${$('pw').value.trim().length} characters). Try again.` :
+        'Could not unlock: ' + e.name + ' — ' + e.message;
+    }
     $('unlockBtn').disabled = false;
   };
+  $('eyeBtn').onclick = () => { const p = $('pw'); p.type = p.type === 'password' ? 'text' : 'password'; };
   $('pw').onkeydown = e => { if (e.key === 'Enter') $('unlockBtn').click(); };
 
   // ---------- setup ----------
@@ -197,8 +208,18 @@
   };
 
   // ---------- camera + OCR loop ----------
-  let stream = null, worker = null, running = false, wake = null;
-  const video = $('video'), cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+  let stream = null, workers = null, running = false, wake = null;
+  const video = $('video');
+  // two text readers working in parallel on alternate frames (one on low-end phones)
+  const NREAD = (navigator.hardwareConcurrency || 4) >= 4 ? 2 : 1;
+  async function makeWorker(){
+    // inside the APK the fast English model is bundled next to index.html
+    if (window.AndroidBridge) {
+      try { return await Tesseract.createWorker('eng', 1, { langPath: location.href.replace(/[^/]*$/, ''), gzip: false, cacheMethod: 'none' }); }
+      catch (e) { /* fall back to the online model */ }
+    }
+    return await Tesseract.createWorker('eng');
+  }
 
   async function startScan(){
     show('scan'); $('loading').style.display = 'grid';
@@ -210,24 +231,31 @@
       video.srcObject = stream; await video.play();
     } catch (e) { $('loading').textContent = 'Camera blocked. Allow camera access for this site and reopen.'; return; }
     try {
-      if (!worker) {
-        worker = await Tesseract.createWorker('eng');
-        await worker.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/', tessedit_pageseg_mode: '11' });
+      if (!workers) {
+        const ws = [];
+        for (let i = 0; i < NREAD; i++) {
+          const w = await makeWorker();
+          await w.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/', tessedit_pageseg_mode: '11' });
+          ws.push(w);
+        }
+        workers = ws;
       }
     } catch (e) { $('loading').textContent = 'Could not load the text reader. Check internet for the first run.'; return; }
     try { wake = await navigator.wakeLock?.request('screen'); } catch (e) {}
     $('loading').style.display = 'none';
-    running = true; loop();
+    running = true;
+    workers.forEach((w, i) => setTimeout(() => loop(w), i * 400));   // stagger the readers
   }
 
-  function grab(){
+  function grab(cv){
     const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return null;
     // map the on-screen guide box to video pixels (video is object-fit:cover)
     const g = $('guide').getBoundingClientRect(), W = innerWidth, Hh = innerHeight;
     const sc = Math.max(W / vw, Hh / vh), ox = (vw * sc - W) / 2, oy = (vh * sc - Hh) / 2;
     let sx = (g.left + ox) / sc, sy = (g.top + oy) / sc, sw = g.width / sc, sh = g.height / sc;
-    const k = Math.min(2, 1400 / sw);
+    const k = Math.min(1.5, 1000 / sw);   // ~1000px wide is enough for printed IDs
     cv.width = sw * k; cv.height = sh * k;
+    const cx = cv.getContext('2d', { willReadFrequently: true });
     cx.drawImage(video, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
     const d = cx.getImageData(0, 0, cv.width, cv.height), p = d.data;
     for (let i = 0; i < p.length; i += 4) {
@@ -239,17 +267,19 @@
     return cv;
   }
 
-  async function loop(){
+  async function loop(worker){
+    const cv = document.createElement('canvas');
     while (running) {
       setPipe('scan');
-      const c = grab();
+      const c = grab(cv);
       if (!c) { await sleep(200); continue; }
       let text = '';
+      const t0 = performance.now();
       try { text = (await worker.recognize(c)).data.text || ''; } catch (e) { await sleep(300); continue; }
       if (!running) break;
-      $('readTxt').textContent = text.replace(/\s+/g, ' ').trim().slice(0, 80);
+      $('readTxt').textContent = ((performance.now() - t0) / 1000).toFixed(1) + 's · ' + text.replace(/\s+/g, ' ').trim().slice(0, 70);
       handle(identify(text));
-      await sleep(60);
+      await sleep(20);
     }
   }
 
@@ -347,6 +377,11 @@
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Session');
     const d = new Date(), pad = n => String(n).padStart(2, '0');
     const fname = `TAHDCO_${fl.replace(/\W+/g, '_')}_${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.xlsx`;
+    if (window.AndroidBridge) {   // inside the APK: save natively into the chosen folder
+      $('saveMsg').textContent = 'Saving…';
+      AndroidBridge.saveFile(fname, XLSX.write(wb, { bookType: 'xlsx', type: 'base64' }));
+      return;
+    }
     const blob = new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     if (window.showDirectoryPicker) {
       try {
@@ -360,6 +395,23 @@
       try { await navigator.share({ files: [file], title: fname }); return; } catch (e) { if (e.name === 'AbortError') return; }
     }
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click(); a.remove();
+  };
+
+  // ---------- APK folder handling ----------
+  function folderLabel(){
+    const f = window.AndroidBridge ? AndroidBridge.folder() : '';
+    $('saveBtn').textContent = f ? `💾 Save Excel to “${f}”` : '💾 Save Excel — choose folder';
+  }
+  if (window.AndroidBridge) {
+    $('folderBtn').style.display = '';
+    $('folderBtn').onclick = () => AndroidBridge.chooseFolder();
+    folderLabel();
+  }
+  window.onNativeFolder = () => folderLabel();
+  window.onNativeSaved = (ok, a, b) => {
+    $('saveMsg').textContent = ok ? `✓ Saved ${a} in “${b}”` : a;
+    $('saveMsg').style.color = ok ? 'var(--ok)' : '#ff9b9b';
+    folderLabel();
   };
 
   document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && running) { try { wake = await navigator.wakeLock?.request('screen'); } catch (e) {} } });
