@@ -199,8 +199,18 @@
   };
 
   // ---------- camera + OCR loop ----------
-  let stream = null, worker = null, running = false, wake = null;
-  const video = $('video'), cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+  let stream = null, workers = null, running = false, wake = null;
+  const video = $('video');
+  // two text readers working in parallel on alternate frames (one on low-end phones)
+  const NREAD = (navigator.hardwareConcurrency || 4) >= 4 ? 2 : 1;
+  async function makeWorker(){
+    // inside the APK the fast English model is bundled next to index.html
+    if (window.AndroidBridge) {
+      try { return await Tesseract.createWorker('eng', 1, { langPath: location.href.replace(/[^/]*$/, ''), gzip: false, cacheMethod: 'none' }); }
+      catch (e) { /* fall back to the online model */ }
+    }
+    return await Tesseract.createWorker('eng');
+  }
 
   async function startScan(){
     show('scan'); $('loading').style.display = 'grid';
@@ -212,24 +222,31 @@
       video.srcObject = stream; await video.play();
     } catch (e) { $('loading').textContent = 'Camera blocked. Allow camera access for this site and reopen.'; return; }
     try {
-      if (!worker) {
-        worker = await Tesseract.createWorker('eng');
-        await worker.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/', tessedit_pageseg_mode: '11' });
+      if (!workers) {
+        const ws = [];
+        for (let i = 0; i < NREAD; i++) {
+          const w = await makeWorker();
+          await w.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/', tessedit_pageseg_mode: '11' });
+          ws.push(w);
+        }
+        workers = ws;
       }
     } catch (e) { $('loading').textContent = 'Could not load the text reader. Check internet for the first run.'; return; }
     try { wake = await navigator.wakeLock?.request('screen'); } catch (e) {}
     $('loading').style.display = 'none';
-    running = true; loop();
+    running = true;
+    workers.forEach((w, i) => setTimeout(() => loop(w), i * 400));   // stagger the readers
   }
 
-  function grab(){
+  function grab(cv){
     const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return null;
     // map the on-screen guide box to video pixels (video is object-fit:cover)
     const g = $('guide').getBoundingClientRect(), W = innerWidth, Hh = innerHeight;
     const sc = Math.max(W / vw, Hh / vh), ox = (vw * sc - W) / 2, oy = (vh * sc - Hh) / 2;
     let sx = (g.left + ox) / sc, sy = (g.top + oy) / sc, sw = g.width / sc, sh = g.height / sc;
-    const k = Math.min(2, 1400 / sw);
+    const k = Math.min(1.5, 1000 / sw);   // ~1000px wide is enough for printed IDs
     cv.width = sw * k; cv.height = sh * k;
+    const cx = cv.getContext('2d', { willReadFrequently: true });
     cx.drawImage(video, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
     const d = cx.getImageData(0, 0, cv.width, cv.height), p = d.data;
     for (let i = 0; i < p.length; i += 4) {
@@ -241,17 +258,19 @@
     return cv;
   }
 
-  async function loop(){
+  async function loop(worker){
+    const cv = document.createElement('canvas');
     while (running) {
       setPipe('scan');
-      const c = grab();
+      const c = grab(cv);
       if (!c) { await sleep(200); continue; }
       let text = '';
+      const t0 = performance.now();
       try { text = (await worker.recognize(c)).data.text || ''; } catch (e) { await sleep(300); continue; }
       if (!running) break;
-      $('readTxt').textContent = text.replace(/\s+/g, ' ').trim().slice(0, 80);
+      $('readTxt').textContent = ((performance.now() - t0) / 1000).toFixed(1) + 's · ' + text.replace(/\s+/g, ' ').trim().slice(0, 70);
       handle(identify(text));
-      await sleep(60);
+      await sleep(20);
     }
   }
 
