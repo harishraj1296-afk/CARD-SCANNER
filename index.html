@@ -67,7 +67,10 @@
 <section class="screen" id="lock">
   <h1>TAHDCO Live Scanner</h1>
   <p class="mut">Enter the passcode to unlock the worker database (54,963 records, all 15 zones). Asked only once on this phone.</p>
-  <input id="pw" type="password" placeholder="Passcode" autocomplete="off">
+  <div style="display:flex;gap:8px">
+    <input id="pw" type="password" placeholder="Passcode" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" style="flex:1">
+    <button id="eyeBtn" class="sec" style="width:auto;padding:0 16px" aria-label="Show passcode">👁</button>
+  </div>
   <div class="err" id="pwErr"></div>
   <div class="stack"><button id="unlockBtn">Unlock</button></div>
 </section>
@@ -170,9 +173,15 @@
     try {
       const db = await decrypt($('pw').value.trim());
       await IDB.set('db', db); buildIndex(db); goSetup();
-    } catch (e) { $('pwErr').textContent = e.message === 'nofile' || e.name === 'TypeError' ? 'Database file tahdco-db.txt not found next to index.html.' : 'Wrong passcode. Try again.'; }
+    } catch (e) {
+      $('pwErr').textContent =
+        e.message === 'nofile' ? 'Database file tahdco-db.txt not found next to index.html.' :
+        e.name === 'OperationError' ? `Wrong passcode (you typed ${$('pw').value.trim().length} characters). Try again.` :
+        'Could not unlock: ' + e.name + ' — ' + e.message;
+    }
     $('unlockBtn').disabled = false;
   };
+  $('eyeBtn').onclick = () => { const p = $('pw'); p.type = p.type === 'password' ? 'text' : 'password'; };
   $('pw').onkeydown = e => { if (e.key === 'Enter') $('unlockBtn').click(); };
 
   // ---------- setup ----------
