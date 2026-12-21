@@ -1,5 +1,10 @@
 # TAHDCO Scanner — Changelog
 
+## v1.5 — 21 Dec 2026
+- Target box: only a thin strip in the middle of the screen is read, not the whole camera view — faster and more accurate
+- Box size switch: **ID line** (default) / **Medium** / **Whole card**
+- ID line mode tells the reader to expect a single line of text
+
 ## v1.4 — 21 Dec 2026
 - Start / Stop scanning button on the scan screen
 - Mode switch: **Continuous** (card after card) or **One card** (pauses after each identified card — tap "Scan next card")
