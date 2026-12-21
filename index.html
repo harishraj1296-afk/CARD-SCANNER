@@ -32,7 +32,7 @@
   /* scanner */
   #scan{padding:0;background:#000}
   #video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-  #guide{position:absolute;left:5%;right:5%;top:22%;height:42%;border:3px solid rgba(255,255,255,.55);border-radius:16px;box-shadow:0 0 0 2000px rgba(0,0,0,.28);transition:border-color .2s}
+  #guide{position:absolute;left:5%;right:5%;top:30%;height:10%;border:3px solid rgba(255,255,255,.55);border-radius:16px;box-shadow:0 0 0 2000px rgba(0,0,0,.28);transition:border-color .2s}
   #guide.hit{border-color:var(--ok)}
   #guide.same{border-color:var(--amb)}
   #top{position:absolute;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;display:flex;align-items:center;gap:10px;background:linear-gradient(#000c,#0000)}
@@ -55,6 +55,13 @@
   #lastVal{font-size:22px;font-weight:800;letter-spacing:.02em;word-break:break-word}
   #lastId{font-size:13px;color:var(--mut);font-family:ui-monospace,monospace}
   #readTxt{font-size:11px;color:#9fb0c2;font-family:ui-monospace,monospace;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:14px}
+  #ctrl{display:flex;gap:8px;margin-bottom:10px}
+  #boxBtn{flex:1;padding:10px 8px;font-size:13px;background:#ffffff1f;color:#fff;line-height:1.2}
+  #guideTip{position:absolute;left:0;right:0;top:-26px;text-align:center;font-size:13px;color:#fff;text-shadow:0 1px 3px #000}
+  #scanBtn{flex:2;padding:14px;font-size:17px}
+  #scanBtn.stop{background:var(--bad)}
+  #modeBtn{flex:1;padding:10px 8px;font-size:13px;background:#ffffff1f;color:#fff;line-height:1.2}
+  #pipe div.paused{background:#ffffff26;color:#fff}
   #loading{position:absolute;inset:0;display:grid;place-items:center;background:#000c;font-size:15px;text-align:center;padding:20px}
 
   /* end */
@@ -95,13 +102,18 @@
 <!-- 2. Live scanner -->
 <section class="screen" id="scan">
   <video id="video" playsinline muted autoplay></video>
-  <div id="guide"></div>
+  <div id="guide"><div id="guideTip">Align the ID number inside this strip</div></div>
   <div id="top">
     <div class="t"><b>Session running</b><br><span id="topField"></span> · keep cards inside the box</div>
     <div id="count">0</div>
     <button id="endBtn">End</button>
   </div>
   <div id="bottom">
+    <div id="ctrl">
+      <button id="modeBtn"></button>
+      <button id="boxBtn"></button>
+      <button id="scanBtn">▶ Start scanning</button>
+    </div>
     <div id="pipe">
       <div data-s="scan">Scanning</div>
       <div data-s="id">ID found</div>
@@ -139,8 +151,10 @@
 <script>
 {
   // ---------- version + changelog ----------
-  const APP_VERSION = '1.3';
+  const APP_VERSION = '1.5';
   const CHANGES = [
+    ['1.5', ['Target box: only a thin strip in the middle of the screen is read, not the whole camera view — faster and more accurate', 'Box size switch: ID line (default) / Medium / Whole card', 'ID line mode reads a single text line only']],
+    ['1.4', ['Start / Stop scanning button on the scan screen', 'Mode switch: Continuous (card after card) or One card (pauses after each card — tap Scan next)', 'Camera preview stays on while paused; mode is remembered']],
     ['1.3', ['Show-passcode 👁 button on the unlock screen', 'Clearer unlock errors (shows how many characters were typed; correct passcode has 13)', 'Version number and "What\'s new" shown in the app']],
     ['1.2', ['Faster scanning: two text readers in parallel', 'Smaller camera frames so each read is quicker', 'APK: fast reading model bundled in the app', 'Read time shown at the bottom of the scan screen']],
     ['1.1', ['Android app (APK) built by GitHub, under Releases', 'APK: Android folder picker for saving Excel, remembers the folder', 'APK: screen stays on while scanning']],
@@ -229,6 +243,40 @@
 
   // ---------- camera + OCR loop ----------
   let stream = null, workers = null, running = false, wake = null;
+  let scanning = false;                                  // Start/Stop state (camera stays on while paused)
+  let mode = LS.get('tl_mode', 'continuous');            // 'continuous' | 'single'
+  function paintCtrl(pipe = true){
+    $('modeBtn').innerHTML = mode === 'single' ? 'Mode:<br><b>One card</b>' : 'Mode:<br><b>Continuous</b>';
+    $('scanBtn').className = scanning ? 'stop' : '';
+    $('scanBtn').textContent = scanning ? '■ Stop' : (mode === 'single' && session && session.recs.length ? '▶ Scan next card' : '▶ Start scanning');
+    document.querySelector('#pipe div').textContent = scanning ? 'Scanning' : 'Paused';
+    document.querySelector('#top .t b').textContent = scanning ? 'Scanning…' : 'Paused';
+    if (!scanning && pipe) document.querySelectorAll('#pipe div').forEach((d, i) => d.className = i === 0 ? 'paused' : '');
+  }
+  function setScanning(on){
+    scanning = on;
+    if (on) { lastKey = null; streak = 0; current = null; $('guide').className = ''; }
+    paintCtrl();
+  }
+  $('scanBtn').onclick = () => setScanning(!scanning);
+
+  // ---------- target box ----------
+  // h = share of screen height; psm = how the reader treats the text (7 single line, 6 block, 11 sparse)
+  const BOXES = { line: { h: .09, psm: '7', label: 'ID line', tip: 'Align the ID number inside this strip' },
+                  medium: { h: .18, psm: '6', label: 'Medium', tip: 'Keep the ID number inside this box' },
+                  card: { h: .40, psm: '11', label: 'Whole card', tip: 'Keep the card inside this box' } };
+  let box = LS.get('tl_box', 'line'); if (!BOXES[box]) box = 'line';
+  function layoutGuide(){
+    const g = $('guide'), top = $('top').getBoundingClientRect().bottom, bot = $('bottom').getBoundingClientRect().top;
+    const h = Math.round(innerHeight * BOXES[box].h), avail = Math.max(h, bot - top);
+    g.style.height = h + 'px';
+    g.style.top = Math.round(top + (avail - h) / 2) + 'px';    // centred in the visible camera area
+    $('guideTip').textContent = BOXES[box].tip;
+    $('boxBtn').innerHTML = 'Box:<br><b>' + BOXES[box].label + '</b>';
+  }
+  $('boxBtn').onclick = () => { const k = Object.keys(BOXES); box = k[(k.indexOf(box) + 1) % k.length]; LS.set('tl_box', box); layoutGuide(); };
+  addEventListener('resize', () => { if (running) layoutGuide(); });
+  $('modeBtn').onclick = () => { mode = mode === 'single' ? 'continuous' : 'single'; LS.set('tl_mode', mode); paintCtrl(); };
   const video = $('video');
   // two text readers working in parallel on alternate frames (one on low-end phones)
   const NREAD = (navigator.hardwareConcurrency || 4) >= 4 ? 2 : 1;
@@ -255,7 +303,8 @@
         const ws = [];
         for (let i = 0; i < NREAD; i++) {
           const w = await makeWorker();
-          await w.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/', tessedit_pageseg_mode: '11' });
+          await w.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/', tessedit_pageseg_mode: BOXES[box].psm });
+          w.psm = BOXES[box].psm;
           ws.push(w);
         }
         workers = ws;
@@ -263,7 +312,8 @@
     } catch (e) { $('loading').textContent = 'Could not load the text reader. Check internet for the first run.'; return; }
     try { wake = await navigator.wakeLock?.request('screen'); } catch (e) {}
     $('loading').style.display = 'none';
-    running = true;
+    layoutGuide();
+    running = true; setScanning(true);
     workers.forEach((w, i) => setTimeout(() => loop(w), i * 400));   // stagger the readers
   }
 
@@ -290,13 +340,17 @@
   async function loop(worker){
     const cv = document.createElement('canvas');
     while (running) {
+      if (!scanning) { await sleep(150); continue; }
       setPipe('scan');
       const c = grab(cv);
       if (!c) { await sleep(200); continue; }
       let text = '';
+      const psm = BOXES[box].psm;
+      if (worker.psm !== psm) { await worker.setParameters({ tessedit_pageseg_mode: psm }); worker.psm = psm; }   // box size changed
       const t0 = performance.now();
       try { text = (await worker.recognize(c)).data.text || ''; } catch (e) { await sleep(300); continue; }
       if (!running) break;
+      if (!scanning) continue;                         // stopped while this frame was being read
       $('readTxt').textContent = ((performance.now() - t0) / 1000).toFixed(1) + 's · ' + text.replace(/\s+/g, ' ').trim().slice(0, 70);
       handle(identify(text));
       await sleep(20);
@@ -369,11 +423,12 @@
     $('guide').className = kind === 'ok' ? 'hit' : 'same';
     $('count').textContent = session.recs.filter(r => r.found).length;
     if (kind === 'ok') { beep(1200); navigator.vibrate?.(80); } else if (kind === 'bad') { beep(300); navigator.vibrate?.([60, 60, 60]); }
+    if (mode === 'single' && scanning) { scanning = false; paintCtrl(false); }   // one card: stop and wait for "Scan next" 
   }
 
   // ---------- end ----------
   async function stopScan(){
-    running = false;
+    running = false; scanning = false;
     stream?.getTracks().forEach(t => t.stop()); stream = null;
     try { await wake?.release(); } catch (e) {}
   }
