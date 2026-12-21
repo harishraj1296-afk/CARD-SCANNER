@@ -1,5 +1,10 @@
 # TAHDCO Scanner — Changelog
 
+## v1.6 — 21 Dec 2026
+- Live preview strip "Reading only this:" shows exactly what the scanner reads — only the inside of the box
+- Box position measured against the camera view itself, so it lines up exactly on every phone
+- The box border itself is no longer read
+
 ## v1.5 — 21 Dec 2026
 - Target box: only a thin strip in the middle of the screen is read, not the whole camera view — faster and more accurate
 - Box size switch: **ID line** (default) / **Medium** / **Whole card**
