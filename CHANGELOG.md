@@ -1,5 +1,10 @@
 # TAHDCO Scanner — Changelog
 
+## v1.4 — 21 Dec 2026
+- Start / Stop scanning button on the scan screen
+- Mode switch: **Continuous** (card after card) or **One card** (pauses after each identified card — tap "Scan next card")
+- Camera preview stays on while paused; chosen mode is remembered
+
 ## v1.3 — 19 Dec 2026
 - 👁 Show-passcode button on the unlock screen
 - Clearer unlock errors: says how many characters were typed (correct passcode has 13), or the real reason if it is not the passcode
