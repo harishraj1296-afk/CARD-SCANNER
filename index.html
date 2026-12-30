@@ -77,7 +77,8 @@
 <!-- 0. Unlock -->
 <section class="screen" id="lock">
   <h1>TAHDCO Live Scanner</h1>
-  <p class="mut">Enter the passcode to unlock the worker database (54,963 records, all 15 zones). Asked only once on this phone.</p>
+  <p class="mut">Enter the passcode to unlock the worker database (all 15 zones). Asked once on this phone for each new worker list.</p>
+  <p class="mut" id="newDbMsg" style="display:none">New worker lists are ready. Enter the same passcode to load them on this phone.</p>
   <div style="display:flex;gap:8px">
     <input id="pw" type="password" placeholder="Passcode" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" style="flex:1">
     <button id="eyeBtn" class="sec" style="width:auto;padding:0 16px" aria-label="Show passcode">👁</button>
@@ -91,6 +92,7 @@
 <section class="screen" id="setup">
   <h1>What data to fetch?</h1>
   <p class="mut">Choose one. For every card the camera reads, this value is fetched from the database.</p>
+  <p class="mut" id="dbInfo"></p>
   <div class="fields" id="fields"></div>
   <details class="ver"></details>
   <div class="stack">
@@ -151,8 +153,10 @@
 <script>
 {
   // ---------- version + changelog ----------
-  const APP_VERSION = '1.5';
+  const APP_VERSION = '1.6';
+  const DB_VERSION = 2;   // raise this (and the number inside the database file) whenever the worker lists change
   const CHANGES = [
+    ['1.6', ['New worker lists', 'Phones holding the old list ask for the passcode once and load the new one', 'Number of workers shown on the first screen']],
     ['1.5', ['Target box: only a thin strip in the middle of the screen is read, not the whole camera view — faster and more accurate', 'Box size switch: ID line (default) / Medium / Whole card', 'ID line mode reads a single text line only']],
     ['1.4', ['Start / Stop scanning button on the scan screen', 'Mode switch: Continuous (card after card) or One card (pauses after each card — tap Scan next)', 'Camera preview stays on while paused; mode is remembered']],
     ['1.3', ['Show-passcode 👁 button on the unlock screen', 'Clearer unlock errors (shows how many characters were typed; correct passcode has 13)', 'Version number and "What\'s new" shown in the app']],
@@ -182,9 +186,11 @@
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   // ---------- database ----------
+  let dbV = 0;
+  const needNewDb = () => dbV < DB_VERSION;
   let H = [], R = [], iId = 0, full = new Map(), tail = new Map();
   function buildIndex(db){
-    H = db.h; R = db.r; iId = H.indexOf('TAHDCO ID');
+    H = db.h; R = db.r; dbV = db.v || 1; iId = H.indexOf('TAHDCO ID');
     full = new Map(); tail = new Map();
     R.forEach((r, i) => {
       const n = norm(r[iId]); full.set(n, i);
@@ -206,10 +212,12 @@
     $('pwErr').textContent = 'Unlocking…'; $('unlockBtn').disabled = true;
     try {
       const db = await decrypt($('pw').value.trim());
+      if ((db.v || 1) < DB_VERSION) throw new Error('olddb');
       await IDB.set('db', db); buildIndex(db); goSetup();
     } catch (e) {
       $('pwErr').textContent =
         e.message === 'nofile' ? 'Database file tahdco-db.txt not found next to index.html.' :
+        e.message === 'olddb' ? 'The new database file is not on the website yet. Wait a few minutes and try again.' :
         e.name === 'OperationError' ? `Wrong passcode (you typed ${$('pw').value.trim().length} characters). Try again.` :
         'Could not unlock: ' + e.name + ' — ' + e.message;
     }
@@ -222,6 +230,8 @@
   let field = LS.get('tl_field', 'Phone');
   const label = f => f === 'Phone' ? 'Phone Number' : f;
   function goSetup(){
+    if (needNewDb()) { $('newDbMsg').style.display = ''; show('lock'); return; }   // this phone still holds an older list
+    $('dbInfo').textContent = R.length.toLocaleString('en-IN') + ' workers in the database.';
     const box = $('fields'); box.innerHTML = '';
     H.filter(h => h !== 'TAHDCO ID').forEach(h => {
       const b = document.createElement('button'); b.className = 'fld' + (h === field ? ' sel' : ''); b.textContent = label(h);
