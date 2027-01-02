@@ -104,7 +104,7 @@
 <!-- 2. Live scanner -->
 <section class="screen" id="scan">
   <video id="video" playsinline muted autoplay></video>
-  <div id="guide"><div id="guideTip">Align the ID number inside this strip</div></div>
+  <div id="guide"><div id="guideTip">Hold the QR code inside this box</div></div>
   <div id="top">
     <div class="t"><b>Session running</b><br><span id="topField"></span> · keep cards inside the box</div>
     <div id="count">0</div>
@@ -131,7 +131,7 @@
     </div>
     <div id="readTxt"></div>
   </div>
-  <div id="loading">Starting camera and text reader…</div>
+  <div id="loading">Starting camera…</div>
 </section>
 
 <!-- 3. Session end -->
@@ -149,13 +149,15 @@
 </section>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 {
   // ---------- version + changelog ----------
-  const APP_VERSION = '1.6';
+  const APP_VERSION = '1.7';
   const DB_VERSION = 2;   // raise this (and the number inside the database file) whenever the worker lists change
   const CHANGES = [
+    ['1.7', ['Scans the QR code on the card: exact ID every time, no reading mistakes', 'The Read button switches between QR code and the printed ID number, for cards with a damaged QR', 'QR scanning starts faster because the text reader is not loaded']],
     ['1.6', ['New worker lists', 'Phones holding the old list ask for the passcode once and load the new one', 'Number of workers shown on the first screen']],
     ['1.5', ['Target box: only a thin strip in the middle of the screen is read, not the whole camera view — faster and more accurate', 'Box size switch: ID line (default) / Medium / Whole card', 'ID line mode reads a single text line only']],
     ['1.4', ['Start / Stop scanning button on the scan screen', 'Mode switch: Continuous (card after card) or One card (pauses after each card — tap Scan next)', 'Camera preview stays on while paused; mode is remembered']],
@@ -272,19 +274,23 @@
 
   // ---------- target box ----------
   // h = share of screen height; psm = how the reader treats the text (7 single line, 6 block, 11 sparse)
-  const BOXES = { line: { h: .09, psm: '7', label: 'ID line', tip: 'Align the ID number inside this strip' },
+  // qr = decode the QR code instead of reading text
+  const BOXES = { qr: { h: .38, qr: true, label: 'QR code', tip: 'Hold the QR code inside this box' },
+                  line: { h: .09, psm: '7', label: 'ID number', tip: 'Align the ID number inside this strip' },
                   medium: { h: .18, psm: '6', label: 'Medium', tip: 'Keep the ID number inside this box' },
                   card: { h: .40, psm: '11', label: 'Whole card', tip: 'Keep the card inside this box' } };
-  let box = LS.get('tl_box', 'line'); if (!BOXES[box]) box = 'line';
+  let box = LS.get('tl_read', 'qr'); if (!BOXES[box]) box = 'qr';   // new key, so every phone starts on QR
   function layoutGuide(){
     const g = $('guide'), top = $('top').getBoundingClientRect().bottom, bot = $('bottom').getBoundingClientRect().top;
-    const h = Math.round(innerHeight * BOXES[box].h), avail = Math.max(h, bot - top);
+    const avail0 = bot - top - 40, qr = BOXES[box].qr;
+    const h = Math.round(qr ? Math.min(innerHeight * BOXES[box].h, innerWidth * .8, avail0) : innerHeight * BOXES[box].h), avail = Math.max(h, bot - top);
+    g.style.left = g.style.right = qr ? Math.round((innerWidth - h) / 2) + 'px' : '';   // square for QR, wide for text
     g.style.height = h + 'px';
     g.style.top = Math.round(top + (avail - h) / 2) + 'px';    // centred in the visible camera area
     $('guideTip').textContent = BOXES[box].tip;
-    $('boxBtn').innerHTML = 'Box:<br><b>' + BOXES[box].label + '</b>';
+    $('boxBtn').innerHTML = 'Read:<br><b>' + BOXES[box].label + '</b>';
   }
-  $('boxBtn').onclick = () => { const k = Object.keys(BOXES); box = k[(k.indexOf(box) + 1) % k.length]; LS.set('tl_box', box); layoutGuide(); };
+  $('boxBtn').onclick = () => { const k = Object.keys(BOXES); box = k[(k.indexOf(box) + 1) % k.length]; LS.set('tl_read', box); layoutGuide(); $('guide').className = ''; lastKey = null; streak = 0; if (!BOXES[box].qr) startReaders(); };
   addEventListener('resize', () => { if (running) layoutGuide(); });
   $('modeBtn').onclick = () => { mode = mode === 'single' ? 'continuous' : 'single'; LS.set('tl_mode', mode); paintCtrl(); };
   const video = $('video');
@@ -308,35 +314,87 @@
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
       video.srcObject = stream; await video.play();
     } catch (e) { $('loading').textContent = 'Camera blocked. Allow camera access for this site and reopen.'; return; }
-    try {
-      if (!workers) {
-        const ws = [];
-        for (let i = 0; i < NREAD; i++) {
-          const w = await makeWorker();
-          await w.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/', tessedit_pageseg_mode: BOXES[box].psm });
-          w.psm = BOXES[box].psm;
-          ws.push(w);
-        }
-        workers = ws;
-      }
-    } catch (e) { $('loading').textContent = 'Could not load the text reader. Check internet for the first run.'; return; }
     try { wake = await navigator.wakeLock?.request('screen'); } catch (e) {}
     $('loading').style.display = 'none';
     layoutGuide();
     running = true; setScanning(true);
-    workers.forEach((w, i) => setTimeout(() => loop(w), i * 400));   // stagger the readers
+    qrLoop(++runId);
+    if (!BOXES[box].qr) startReaders();
   }
 
-  function grab(cv){
+  // ---------- printed ID reader (loaded only when it is used) ----------
+  let runId = 0, readersFor = 0, loadingReaders = false;
+  async function startReaders(){
+    if (readersFor === runId || loadingReaders) return;
+    loadingReaders = true;
+    try {
+      if (!workers) {
+        $('readTxt').textContent = 'Loading the text reader…';
+        const ws = [], psm = BOXES[box].psm || '7';
+        for (let i = 0; i < NREAD; i++) {
+          const w = await makeWorker();
+          await w.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/', tessedit_pageseg_mode: psm });
+          w.psm = psm; ws.push(w);
+        }
+        workers = ws;
+      }
+      if (running) { const id = readersFor = runId; workers.forEach((w, i) => setTimeout(() => loop(w, id), i * 400)); }   // stagger the readers
+    } catch (e) { $('readTxt').textContent = 'Could not load the text reader. Check the internet, or use QR code.'; }
+    loadingReaders = false;
+  }
+
+  // ---------- QR reader ----------
+  // The card's QR holds a web link with the ID in it: …/qrview.php?ref=CW/GOV/CHE/U/GCC/123456&size=…
+  function qrId(text){
+    const m = /[?&]ref=([^&#]*)/i.exec(text); let id = m ? m[1] : text;
+    try { id = decodeURIComponent(id.replace(/\+/g, ' ')); } catch (e) {}
+    id = id.trim().toUpperCase();
+    return /^[A-Z][A-Z\/ .-]*\d{6}$/.test(id) ? id : null;      // anything else is not a worker card
+  }
+  let detector = null;                                           // the phone's own QR reader, when it has one
+  const detectorReady = (async () => { try { if ((await BarcodeDetector.getSupportedFormats()).includes('qr_code')) detector = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) {} })();
+  async function readQr(cv){
+    if (detector) { try { return (await detector.detect(cv)).map(c => c.rawValue); } catch (e) { detector = null; } }
+    if (!window.jsQR) throw new Error('noqr');
+    const d = cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, cv.width, cv.height);
+    const c = jsQR(d.data, d.width, d.height, { inversionAttempts: 'dontInvert' });
+    return c ? [c.data] : [];
+  }
+  async function qrLoop(id){
+    await detectorReady;
+    const cv = document.createElement('canvas'); let seenAt = 0;
+    while (running && id === runId) {
+      if (!scanning || !BOXES[box].qr) { await sleep(150); continue; }
+      const c = grab(cv, true);
+      if (!c) { await sleep(200); continue; }
+      let codes;
+      try { codes = await readQr(c); } catch (e) { $('readTxt').textContent = 'Could not load the QR reader. Check the internet and reopen the app.'; await sleep(1000); continue; }
+      if (!running || id !== runId) break;
+      if (!scanning || !BOXES[box].qr) continue;                 // stopped or switched while this frame was being read
+      if (codes.length) {
+        seenAt = performance.now();
+        const ids = codes.map(qrId).filter(Boolean);
+        if (ids.length) {
+          const k = norm(ids[0]); $('readTxt').textContent = 'QR · ' + ids[0];
+          handle(full.has(k) ? { idx: full.get(k), exact: true, read: ids[0] } : { miss: true, read: ids[0] });
+        } else $('readTxt').textContent = 'This QR code is not from a worker card';
+      } else if (performance.now() - seenAt > 700) { setPipe('scan'); handle(null); }   // one blurred frame is not a new card
+      await sleep(60);
+    }
+  }
+
+  function grab(cv, qr){
     const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return null;
     // map the on-screen guide box to video pixels (video is object-fit:cover)
     const g = $('guide').getBoundingClientRect(), W = innerWidth, Hh = innerHeight;
     const sc = Math.max(W / vw, Hh / vh), ox = (vw * sc - W) / 2, oy = (vh * sc - Hh) / 2;
     let sx = (g.left + ox) / sc, sy = (g.top + oy) / sc, sw = g.width / sc, sh = g.height / sc;
-    const k = Math.min(1.5, 1000 / sw);   // ~1000px wide is enough for printed IDs
+    if (qr) { const m = sw * .12; sx = Math.max(0, sx - m); sy = Math.max(0, sy - m); sw = Math.min(vw - sx, sw + 2 * m); sh = Math.min(vh - sy, sh + 2 * m); }
+    const k = qr ? Math.min(1, 800 / sw) : Math.min(1.5, 1000 / sw);   // ~1000px wide is enough for printed IDs
     cv.width = sw * k; cv.height = sh * k;
     const cx = cv.getContext('2d', { willReadFrequently: true });
     cx.drawImage(video, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+    if (qr) return cv;
     const d = cx.getImageData(0, 0, cv.width, cv.height), p = d.data;
     for (let i = 0; i < p.length; i += 4) {
       let v = 0.299*p[i] + 0.587*p[i+1] + 0.114*p[i+2];
@@ -347,10 +405,10 @@
     return cv;
   }
 
-  async function loop(worker){
+  async function loop(worker, id){
     const cv = document.createElement('canvas');
-    while (running) {
-      if (!scanning) { await sleep(150); continue; }
+    while (running && id === runId) {
+      if (!scanning || BOXES[box].qr) { await sleep(150); continue; }
       setPipe('scan');
       const c = grab(cv);
       if (!c) { await sleep(200); continue; }
@@ -359,8 +417,8 @@
       if (worker.psm !== psm) { await worker.setParameters({ tessedit_pageseg_mode: psm }); worker.psm = psm; }   // box size changed
       const t0 = performance.now();
       try { text = (await worker.recognize(c)).data.text || ''; } catch (e) { await sleep(300); continue; }
-      if (!running) break;
-      if (!scanning) continue;                         // stopped while this frame was being read
+      if (!running || id !== runId) break;
+      if (!scanning || BOXES[box].qr) continue;        // stopped while this frame was being read
       $('readTxt').textContent = ((performance.now() - t0) / 1000).toFixed(1) + 's · ' + text.replace(/\s+/g, ' ').trim().slice(0, 70);
       handle(identify(text));
       await sleep(20);
